@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_PRUNE_LIMIT,
   MemoryAdapter,
   Queue,
   defineJob,
@@ -147,6 +148,34 @@ describe('Queue', () => {
     const { queue } = setup();
     await queue.enqueue(sendWelcome, { userId: 1, to: 'x' });
     expect(await queue.counts()).toEqual({ pending: 1, active: 0, completed: 0, dead: 0 });
+  });
+
+  it('prunes only completed jobs from its own queue by default', async () => {
+    const { storage, queue } = setup();
+    const prune = vi.spyOn(storage, 'prune');
+
+    await queue.prune({ olderThanMs: 60_000 });
+
+    expect(prune).toHaveBeenCalledWith({
+      queue: 'emails',
+      states: ['completed'],
+      olderThanMs: 60_000,
+      limit: DEFAULT_PRUNE_LIMIT,
+    });
+  });
+
+  it.each([
+    [{ olderThanMs: -1 }, RangeError],
+    [{ olderThanMs: Number.NaN }, RangeError],
+    [{ olderThanMs: 0, limit: 0 }, RangeError],
+    [{ olderThanMs: 0, states: [] }, TypeError],
+    [{ olderThanMs: 0, states: ['pending' as 'dead'] }, TypeError],
+  ])('rejects invalid prune options %o without touching storage', async (options, errorType) => {
+    const { storage, queue } = setup();
+    const prune = vi.spyOn(storage, 'prune');
+
+    await expect(queue.prune(options)).rejects.toThrow(errorType);
+    expect(prune).not.toHaveBeenCalled();
   });
 
   it('isolates failures in listeners and metrics hooks', async () => {

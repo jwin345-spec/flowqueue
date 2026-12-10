@@ -36,3 +36,6 @@ export interface Job<Payload = unknown, Result = unknown> {
 }
 
 export type JobCounts = Record<JobState, number>;
+
+/** Terminal states. Only jobs in one of these can be pruned. */
+export type FinishedJobState = Extract<JobState, 'completed' | 'dead'>;

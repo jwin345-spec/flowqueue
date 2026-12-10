@@ -1,5 +1,5 @@
 /**
- * Schema statements for the PostgreSQL adapter. `migrations/001_init.sql` is
+ * Schema statements for the PostgreSQL adapter. The files in `migrations/` are
  * the same SQL for teams that manage migrations with their own tooling; a test
  * keeps the two in sync.
  *
@@ -36,7 +36,10 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS flowqueue_jobs_lease_idx
   ON flowqueue_jobs (queue, lease_expires_at)
   WHERE state = 'active'`,
+  `CREATE INDEX IF NOT EXISTS flowqueue_jobs_finished_idx
+  ON flowqueue_jobs (queue, finished_at, id)
+  WHERE finished_at IS NOT NULL`,
 ];
 
-/** The schema as a single script, identical to `migrations/001_init.sql`. */
+/** The schema as a single script, identical to the files in `migrations/` in order. */
 export const SCHEMA_SQL = `${SCHEMA_STATEMENTS.join(';\n\n')};\n`;

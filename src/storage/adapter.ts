@@ -1,4 +1,4 @@
-import type { Job, JobCounts } from '../types.js';
+import type { FinishedJobState, Job, JobCounts } from '../types.js';
 
 export interface NewJob {
   readonly queue: string;
@@ -43,6 +43,15 @@ export interface FailureUpdate {
   readonly retryInMs: number | null;
 }
 
+export interface PruneRequest {
+  readonly queue: string;
+  readonly states: readonly FinishedJobState[];
+  /** Only jobs that finished at least this long ago are deleted. */
+  readonly olderThanMs: number;
+  /** Maximum number of jobs to delete in this call. */
+  readonly limit: number;
+}
+
 /**
  * Persistence contract used by `Queue` and `Worker`.
  *
@@ -60,6 +69,8 @@ export interface FailureUpdate {
  *    returns the existing job with `created: false`.
  * 4. Durations are interpreted against the storage's own clock, so workers with
  *    skewed clocks still agree on when leases and delays expire.
+ * 5. `prune` only deletes finished jobs, oldest `finishedAt` first, and frees
+ *    their idempotency keys.
  */
 export interface StorageAdapter {
   enqueue(job: NewJob): Promise<EnqueueOutcome>;
@@ -77,4 +88,6 @@ export interface StorageAdapter {
   release(lease: Lease): Promise<Job | null>;
   getJob(id: string): Promise<Job | null>;
   countByState(queue: string): Promise<JobCounts>;
+  /** Permanently deletes finished jobs. Returns the number deleted. */
+  prune(request: PruneRequest): Promise<number>;
 }

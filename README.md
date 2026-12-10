@@ -34,7 +34,7 @@ const sendWelcomeEmail = defineJob<{ userId: number; to: string }, { messageId: 
 );
 
 const storage = new PostgresAdapter({ pool: new pg.Pool() });
-await storage.migrate(); // or apply migrations/001_init.sql with your own tooling
+await storage.migrate(); // or apply the files in migrations/ with your own tooling
 
 // Producer
 const queue = new Queue({ name: 'emails', storage });
@@ -79,18 +79,37 @@ try {
 
 No dual-write problem: either the user and the job both exist, or neither does.
 
+### Retention
+
+Finished jobs stay in storage until you delete them. Run `prune` on a schedule:
+
+```ts
+const DAY = 24 * 60 * 60 * 1000;
+
+async function pruneEmails() {
+  // Completed jobs are kept for a week, dead ones for 30 days.
+  while ((await queue.prune({ olderThanMs: 7 * DAY, limit: 1000 })) === 1000);
+  while ((await queue.prune({ olderThanMs: 30 * DAY, states: ['dead'], limit: 1000 })) === 1000);
+}
+```
+
+Each call deletes at most `limit` jobs (default 1000), oldest first, so clearing a large backlog
+never turns into one long transaction. Only `completed` (the default) and `dead` jobs can be
+pruned; pending and active jobs are never touched. Age is measured from when the job finished,
+using the storage clock.
+
 ## API overview
 
-| Export                           | Purpose                                                                                          |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `defineJob<P, R>(name, options)` | Declares a job type. Shared by producer and consumer so payload/result types line up.            |
-| `Queue`                          | `enqueue(def, payload, { delayMs, priority, idempotencyKey, maxAttempts })`, `getJob`, `counts`. |
-| `Worker`                         | `register(def, handler)`, `run({ signal })`, `stop()`.                                           |
-| `PostgresAdapter`                | Accepts any `pg.Pool`-compatible object. `migrate()` creates the schema.                         |
-| `MemoryAdapter`                  | Process-local storage for tests and prototypes.                                                  |
-| `StorageAdapter`                 | Interface for custom backends; `test/conformance` defines the contract.                          |
-| `UnrecoverableError`             | Throw from a handler to dead-letter immediately, skipping remaining attempts.                    |
-| `exponentialBackoff`             | The default retry policy, exported for reuse.                                                    |
+| Export                           | Purpose                                                                                                   |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `defineJob<P, R>(name, options)` | Declares a job type. Shared by producer and consumer so payload/result types line up.                     |
+| `Queue`                          | `enqueue(def, payload, { delayMs, priority, idempotencyKey, maxAttempts })`, `getJob`, `counts`, `prune`. |
+| `Worker`                         | `register(def, handler)`, `run({ signal })`, `stop()`.                                                    |
+| `PostgresAdapter`                | Accepts any `pg.Pool`-compatible object. `migrate()` creates the schema.                                  |
+| `MemoryAdapter`                  | Process-local storage for tests and prototypes.                                                           |
+| `StorageAdapter`                 | Interface for custom backends; `test/conformance` defines the contract.                                   |
+| `UnrecoverableError`             | Throw from a handler to dead-letter immediately, skipping remaining attempts.                             |
+| `exponentialBackoff`             | The default retry policy, exported for reuse.                                                             |
 
 **Job options** (definition-level, overridable per enqueue where it makes sense): `maxAttempts`
 (default 3), `priority` (higher first, default 0), `timeoutMs`, `backoff`
@@ -199,9 +218,9 @@ overview.
 - **Throughput ceiling.** A PostgreSQL queue is comfortable from tens to low thousands of jobs per
   second, depending on hardware and job size. Beyond that, a log-based broker is the better
   tool.
-- **Table growth.** Completed and dead jobs are retained for inspection; prune them on a
-  schedule (`DELETE FROM flowqueue_jobs WHERE finished_at < now() - interval '7 days'`). High
-  churn also needs sensible autovacuum settings.
+- **Table growth.** Completed and dead jobs are retained until you delete them. Nothing prunes
+  automatically; schedule [`queue.prune()`](#retention) yourself. High churn also needs sensible
+  autovacuum settings.
 - **Idempotency keys live as long as the job row.** Once a job is pruned, its key can be reused.
 - **Timeouts are cooperative.** A timed-out handler's slot is freed and the attempt is recorded
   as failed, but JavaScript cannot kill a running promise. Handlers must honour `signal`.
@@ -212,7 +231,7 @@ overview.
 ## Roadmap
 
 - `LISTEN/NOTIFY` wake-ups to cut idle latency without faster polling.
-- Built-in retention (`removeOnComplete`, age-based pruning).
+- Automatic retention: `removeOnComplete`, and workers that prune on an interval.
 - Recurring jobs (cron) with single-instance scheduling.
 - Bulk enqueue, and a first-class `queue.withTransaction(client)` helper.
 - Dead-letter tooling: requeue and inspect APIs.

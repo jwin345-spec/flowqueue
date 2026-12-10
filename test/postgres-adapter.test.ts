@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import type { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -46,15 +46,21 @@ describe('PostgresAdapter', () => {
     await expect(adapter.migrate()).resolves.toBeUndefined();
   });
 
-  it('ships a migration file identical to the embedded schema', async () => {
-    const file = await readFile(new URL('../migrations/001_init.sql', import.meta.url), 'utf8');
-    const withoutComments = file
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .filter((line) => !line.startsWith('--'))
-      .join('\n')
-      .trimStart();
-    expect(withoutComments).toBe(SCHEMA_SQL);
+  it('ships migration files identical to the embedded schema', async () => {
+    const directory = new URL('../migrations/', import.meta.url);
+    const names = (await readdir(directory)).sort();
+    const scripts = await Promise.all(
+      names.map(async (name) => {
+        const file = await readFile(new URL(name, directory), 'utf8');
+        return file
+          .replace(/\r\n/g, '\n')
+          .split('\n')
+          .filter((line) => !line.startsWith('--'))
+          .join('\n')
+          .trimStart();
+      }),
+    );
+    expect(scripts.join('\n')).toBe(SCHEMA_SQL);
   });
 
   it('runs jobs end to end through Queue and Worker', async () => {

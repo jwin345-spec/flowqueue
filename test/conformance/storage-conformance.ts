@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ClaimRequest, ClaimedJob, Lease, NewJob, StorageAdapter } from '../../src/index.js';
+import type {
+  ClaimRequest,
+  ClaimedJob,
+  Lease,
+  NewJob,
+  PruneRequest,
+  StorageAdapter,
+} from '../../src/index.js';
 import { sleep } from '../helpers/timers.js';
 
 /**
@@ -299,6 +306,91 @@ export function describeStorageConformance(
           lockedBy: null,
         });
         expect(await claimOne()).toMatchObject({ id: claimed.id, attempts: 1 });
+      });
+    });
+
+    describe('prune', () => {
+      const pruneRequest = (overrides: Partial<PruneRequest> = {}): PruneRequest => ({
+        queue: 'default',
+        states: ['completed', 'dead'],
+        olderThanMs: 0,
+        limit: 100,
+        ...overrides,
+      });
+
+      async function finishOne(
+        state: 'completed' | 'dead',
+        overrides: Partial<NewJob> = {},
+      ): Promise<string> {
+        const { job: created } = await storage.enqueue(job(overrides));
+        const claimed = await claimOne({ queue: created.queue });
+        if (state === 'completed') await storage.complete(leaseOf(claimed), null);
+        else await storage.fail(leaseOf(claimed), { error: 'x', retryInMs: null });
+        return claimed.id;
+      }
+
+      const exists = async (id: string) => (await storage.getJob(id)) !== null;
+
+      it('deletes only the requested states', async () => {
+        const completed = await finishOne('completed');
+        const dead = await finishOne('dead');
+
+        expect(await storage.prune(pruneRequest({ states: ['completed'] }))).toBe(1);
+        expect(await exists(completed)).toBe(false);
+        expect(await exists(dead)).toBe(true);
+
+        expect(await storage.prune(pruneRequest({ states: ['dead'] }))).toBe(1);
+        expect(await exists(dead)).toBe(false);
+      });
+
+      it('never deletes pending or active jobs', async () => {
+        await storage.enqueue(job());
+        const active = await claimOne();
+        const { job: pending } = await storage.enqueue(job({ delayMs: 60_000 }));
+
+        expect(await storage.prune(pruneRequest())).toBe(0);
+        expect(await exists(active.id)).toBe(true);
+        expect(await exists(pending.id)).toBe(true);
+      });
+
+      it('keeps jobs that finished more recently than the cutoff', async () => {
+        const old = await finishOne('completed');
+        await sleep(120);
+        const recent = await finishOne('completed');
+
+        expect(await storage.prune(pruneRequest({ olderThanMs: 60_000 }))).toBe(0);
+        expect(await storage.prune(pruneRequest({ olderThanMs: 100 }))).toBe(1);
+        expect(await exists(old)).toBe(false);
+        expect(await exists(recent)).toBe(true);
+      });
+
+      it('deletes the oldest jobs first, up to the limit', async () => {
+        const ids: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          ids.push(await finishOne('completed'));
+          await sleep(5);
+        }
+
+        expect(await storage.prune(pruneRequest({ limit: 2 }))).toBe(2);
+        expect(await Promise.all(ids.map(exists))).toEqual([false, false, true]);
+        expect(await storage.prune(pruneRequest({ limit: 2 }))).toBe(1);
+        expect(await storage.prune(pruneRequest({ limit: 2 }))).toBe(0);
+      });
+
+      it('leaves other queues alone', async () => {
+        const other = await finishOne('completed', { queue: 'other' });
+
+        expect(await storage.prune(pruneRequest())).toBe(0);
+        expect(await exists(other)).toBe(true);
+      });
+
+      it('frees the idempotency key of a deleted job', async () => {
+        const id = await finishOne('completed', { idempotencyKey: 'k' });
+        await storage.prune(pruneRequest());
+
+        const again = await storage.enqueue(job({ idempotencyKey: 'k' }));
+        expect(again.created).toBe(true);
+        expect(again.job.id).not.toBe(id);
       });
     });
 

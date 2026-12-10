@@ -22,3 +22,6 @@ All notable changes to this project are documented here. The format follows
 - Lifecycle events (`enqueued`, `started`, `completed`, `failed`, `retried`, `dead`, `error`) and
   an optional metrics hook.
 - Shared adapter conformance suite run against both adapters (PostgreSQL via PGlite).
+- `Queue#prune()` for age-based retention: deletes completed and/or dead jobs in bounded
+  batches, backed by a new index in `migrations/002_retention_index.sql`. Custom adapters must
+  implement `StorageAdapter#prune`.

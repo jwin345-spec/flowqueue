@@ -35,8 +35,8 @@ stateDiagram-v2
     active --> pending: release (shutdown deadline)<br/>attempts -= 1
     active --> active: lease expired, reclaimed by another worker<br/>attempts += 1, new lease token
     active --> dead: reclaimed after final attempt stalled<br/>(StalledJobError)
-    completed --> [*]
-    dead --> [*]
+    completed --> [*]: prune
+    dead --> [*]: prune
 ```
 
 There is no separate `scheduled` or `retrying` state. A pending job with `runAt` in the future is

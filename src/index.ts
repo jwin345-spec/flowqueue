@@ -28,9 +28,11 @@ export {
 export type { CounterMetric, MetricTags, MetricsHook, TimingMetric } from './metrics.js';
 export {
   DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_PRUNE_LIMIT,
   Queue,
   type EnqueueOptions,
   type EnqueueResult,
+  type PruneOptions,
   type QueueOptions,
 } from './queue.js';
 export type {
@@ -40,6 +42,7 @@ export type {
   FailureUpdate,
   Lease,
   NewJob,
+  PruneRequest,
   StorageAdapter,
 } from './storage/adapter.js';
 export { MemoryAdapter } from './storage/memory.js';
@@ -49,5 +52,11 @@ export {
   type PostgresAdapterOptions,
 } from './storage/postgres/adapter.js';
 export { SCHEMA_SQL, SCHEMA_STATEMENTS } from './storage/postgres/schema.js';
-export { JOB_STATES, type Job, type JobCounts, type JobState } from './types.js';
+export {
+  JOB_STATES,
+  type FinishedJobState,
+  type Job,
+  type JobCounts,
+  type JobState,
+} from './types.js';
 export { Worker, type RunOptions, type WorkerOptions } from './worker.js';

@@ -8,6 +8,7 @@ import type {
   FailureUpdate,
   Lease,
   NewJob,
+  PruneRequest,
   StorageAdapter,
 } from './adapter.js';
 
@@ -147,6 +148,29 @@ export class MemoryAdapter implements StorageAdapter {
     return Promise.resolve(counts);
   }
 
+  prune(request: PruneRequest): Promise<number> {
+    const cutoff = Date.now() - request.olderThanMs;
+    const states = new Set<JobState>(request.states);
+    const expired = [...this.#jobs.values()]
+      .filter(
+        (job) =>
+          job.queue === request.queue &&
+          states.has(job.state) &&
+          job.finishedAt !== null &&
+          job.finishedAt.getTime() <= cutoff,
+      )
+      .sort(compareForPrune)
+      .slice(0, request.limit);
+
+    for (const job of expired) {
+      this.#jobs.delete(job.id);
+      if (job.idempotencyKey !== null) {
+        this.#idempotency.delete(idempotencyIndex(job.queue, job.idempotencyKey));
+      }
+    }
+    return Promise.resolve(expired.length);
+  }
+
   /** Removes all jobs. Intended for tests. */
   clear(): void {
     this.#jobs.clear();
@@ -177,6 +201,10 @@ function idempotencyIndex(queue: string, key: string): string {
 
 function compareForClaim(a: StoredJob, b: StoredJob): number {
   return b.priority - a.priority || a.runAt.getTime() - b.runAt.getTime() || a.seq - b.seq;
+}
+
+function compareForPrune(a: StoredJob, b: StoredJob): number {
+  return (a.finishedAt?.getTime() ?? 0) - (b.finishedAt?.getTime() ?? 0) || a.seq - b.seq;
 }
 
 function toJob(stored: StoredJob): Job {

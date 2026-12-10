@@ -8,9 +8,11 @@ import {
 import type { JobDefinition } from './job.js';
 import { createMetricsRecorder, type MetricsHook, type MetricsRecorder } from './metrics.js';
 import type { StorageAdapter } from './storage/adapter.js';
-import type { Job, JobCounts } from './types.js';
+import type { FinishedJobState, Job, JobCounts } from './types.js';
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
+export const DEFAULT_PRUNE_LIMIT = 1_000;
+const PRUNABLE_STATES: ReadonlySet<string> = new Set(['completed', 'dead']);
 
 export interface QueueOptions {
   readonly name: string;
@@ -37,6 +39,15 @@ export interface EnqueueResult<Payload, Result> {
   readonly job: Job<Payload, Result>;
   /** `false` when the idempotency key matched an existing job. */
   readonly created: boolean;
+}
+
+export interface PruneOptions {
+  /** Only delete jobs that finished at least this long ago. */
+  readonly olderThanMs: number;
+  /** Defaults to `['completed']`, so dead jobs are kept for inspection. */
+  readonly states?: readonly FinishedJobState[];
+  /** Maximum number of jobs to delete in one call. Defaults to 1000. */
+  readonly limit?: number;
 }
 
 /** Producer side of a named queue. */
@@ -109,5 +120,26 @@ export class Queue extends TypedEmitter<QueueEvents> {
 
   counts(): Promise<JobCounts> {
     return this.#storage.countByState(this.name);
+  }
+
+  /**
+   * Permanently deletes old finished jobs from this queue, oldest first, and
+   * returns how many were deleted. Idempotency keys of deleted jobs become
+   * reusable.
+   *
+   * Each call deletes at most `limit` jobs to keep transactions short; call
+   * again while the return value equals `limit` to clear a backlog.
+   */
+  async prune(options: PruneOptions): Promise<number> {
+    const { olderThanMs, states = ['completed'], limit = DEFAULT_PRUNE_LIMIT } = options;
+
+    assertNonNegative('olderThanMs', olderThanMs);
+    assertPositiveInteger('limit', limit);
+    // Checked at runtime too: untyped callers must not be able to delete live jobs.
+    if (states.length === 0 || !states.every((state) => PRUNABLE_STATES.has(state))) {
+      throw new TypeError("states must be a non-empty list of 'completed' and/or 'dead'");
+    }
+
+    return this.#storage.prune({ queue: this.name, states, olderThanMs, limit });
   }
 }

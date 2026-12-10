@@ -7,6 +7,7 @@ import type {
   FailureUpdate,
   Lease,
   NewJob,
+  PruneRequest,
   StorageAdapter,
 } from '../adapter.js';
 import { SCHEMA_STATEMENTS } from './schema.js';
@@ -127,6 +128,23 @@ const SQL = {
     FROM flowqueue_jobs
     WHERE queue = $1
     GROUP BY state`,
+
+  // SKIP LOCKED lets overlapping prune runs (say, the same cron on two hosts)
+  // delete different rows instead of blocking on each other.
+  prune: `
+    WITH expired AS (
+      SELECT id FROM flowqueue_jobs
+      WHERE queue = $1
+        AND state = ANY($2::text[])
+        AND finished_at <= now() - $3::double precision ${MS}
+      ORDER BY finished_at ASC, id ASC
+      LIMIT $4
+      FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM flowqueue_jobs AS j
+    USING expired
+    WHERE j.id = expired.id
+    RETURNING j.id`,
 } as const;
 
 const MAX_ENQUEUE_ROUNDS = 3;
@@ -230,6 +248,16 @@ export class PostgresAdapter implements StorageAdapter {
       counts[row.state] = row.count;
     }
     return counts;
+  }
+
+  async prune(request: PruneRequest): Promise<number> {
+    const rows = await this.#rows(SQL.prune, [
+      request.queue,
+      [...request.states],
+      request.olderThanMs,
+      request.limit,
+    ]);
+    return rows.length;
   }
 
   async #settle(sql: string, lease: Lease, extra: unknown[]): Promise<Job | null> {
